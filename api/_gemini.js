@@ -55,8 +55,8 @@ function buildConfig(model) {
     responseMimeType: 'application/json',
     temperature: 0.2,
   };
-  // Disable extended thinking budget so vision analysis finishes in ~2-4s without timing out on Vercel
-  if (model.includes('3.5') || model.includes('flash')) {
+  // Only set thinkingBudget: 0 on non-lite 3.5 flash models (flash-lite rejects thinkingBudget)
+  if (model.includes('3.5-flash') && !model.includes('lite')) {
     config.thinkingConfig = { thinkingBudget: 0 };
   }
   return config;
@@ -131,7 +131,7 @@ Formato JSON esperado:
 
   const response = await ai.models.generateContent({
     model: resolvedModel,
-    contents,
+    contents: [{ role: 'user', parts: contents }],
     config: buildConfig(resolvedModel),
   });
 
@@ -262,7 +262,7 @@ ${JSON.stringify(
 
   const response = await ai.models.generateContent({
     model: resolvedModel,
-    contents,
+    contents: [{ role: 'user', parts: contents }],
     config: buildConfig(resolvedModel),
   });
 
