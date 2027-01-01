@@ -40,12 +40,23 @@ function extractJson(text) {
   }
 }
 
+export const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+
+function normalizeModel(model) {
+  const m = String(model || '').trim();
+  if (!m || m.startsWith('gemini-2.5-') || m.startsWith('gemini-2.0-')) {
+    return DEFAULT_MODEL;
+  }
+  return m;
+}
+
 export async function analyzeBaselineDataUrls({
   photos = [],
   existingItems = [],
-  model = 'gemini-2.5-flash',
+  model = DEFAULT_MODEL,
   apiKey,
 }) {
+  const resolvedModel = normalizeModel(model);
   const ai = getClient(apiKey);
 
   if (!ai) {
@@ -107,7 +118,7 @@ Formato JSON esperado:
   }
 
   const response = await ai.models.generateContent({
-    model,
+    model: resolvedModel,
     contents,
     config: {
       responseMimeType: 'application/json',
@@ -127,9 +138,10 @@ export async function compareFridgeDataUrls({
   baselinePhotos = [],
   currentPhotos = [],
   baselineItems = [],
-  model = 'gemini-2.5-flash',
+  model = DEFAULT_MODEL,
   apiKey,
 }) {
+  const resolvedModel = normalizeModel(model);
   const ai = getClient(apiKey);
   const activeItems = baselineItems.filter((i) => i.active !== false);
 
@@ -240,7 +252,7 @@ ${JSON.stringify(
   }
 
   const response = await ai.models.generateContent({
-    model,
+    model: resolvedModel,
     contents,
     config: {
       responseMimeType: 'application/json',

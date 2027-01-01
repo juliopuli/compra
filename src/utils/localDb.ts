@@ -7,7 +7,7 @@ const STORE_NAME = 'kv';
 export const DEFAULT_SETTINGS: AppSettings = {
   shortcutName: 'Añadir a Lista Compra',
   remindersListName: 'Compra',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash',
   includeLowStock: true,
   customApiKey: '',
 };
@@ -67,14 +67,26 @@ export async function loadAllLocalData(): Promise<LocalStoreData> {
     idbGet<Partial<AppSettings>>('settings', {}),
   ]);
 
+  const mergedSettings: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...rawSettings,
+  };
+
+  // Auto-migrate deprecated Gemini 2.x models saved in IndexedDB
+  if (
+    !mergedSettings.model ||
+    mergedSettings.model.startsWith('gemini-2.5-') ||
+    mergedSettings.model.startsWith('gemini-2.0-')
+  ) {
+    mergedSettings.model = DEFAULT_SETTINGS.model;
+    saveLocalSettings(mergedSettings).catch(() => {});
+  }
+
   return {
     photos,
     items,
     history,
-    settings: {
-      ...DEFAULT_SETTINGS,
-      ...rawSettings,
-    },
+    settings: mergedSettings,
   };
 }
 

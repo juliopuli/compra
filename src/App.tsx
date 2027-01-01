@@ -28,7 +28,7 @@ export function App() {
   const [serverStatus, setServerStatus] = useState<ServerStatus>({
     ok: true,
     hasServerApiKey: false,
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.5-flash',
   });
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [photos, setPhotos] = useState<BaselinePhoto[]>([]);
