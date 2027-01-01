@@ -1,33 +1,25 @@
-import fs from 'fs';
-import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 
-function getMimeType(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.png') return 'image/png';
-  if (ext === '.webp') return 'image/webp';
-  if (ext === '.heic') return 'image/heic';
-  if (ext === '.heif') return 'image/heif';
-  return 'image/jpeg';
-}
-
-function fileToInlinePart(filePath) {
-  const data = fs.readFileSync(filePath).toString('base64');
+function dataUrlToInlinePart(dataUrl) {
+  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('Formato de imagen inválido');
+  }
   return {
     inlineData: {
-      data,
-      mimeType: getMimeType(filePath),
+      mimeType: match[1],
+      data: match[2],
     },
   };
 }
 
-function getClient() {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+function getClient(overrideKey) {
+  const apiKey = String(overrideKey || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
   return new GoogleGenAI({ apiKey });
 }
 
-export function hasApiKey() {
+export function hasServerApiKey() {
   return Boolean((process.env.GEMINI_API_KEY || '').trim());
 }
 
@@ -38,20 +30,23 @@ function extractJson(text) {
     return JSON.parse(trimmed);
   } catch {
     const match = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (match) {
-      return JSON.parse(match[1].trim());
+    if (match) return JSON.parse(match[1].trim());
+    const first = trimmed.indexOf('{');
+    const last = trimmed.lastIndexOf('}');
+    if (first !== -1 && last !== -1) {
+      return JSON.parse(trimmed.slice(first, last + 1));
     }
-    const firstBrace = trimmed.indexOf('{');
-    const lastBrace = trimmed.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace !== -1) {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    }
-    throw new Error('No se pudo interpretar el JSON de Gemini');
+    throw new Error('No se pudo interpretar la respuesta JSON de Gemini');
   }
 }
 
-export async function analyzeBaselinePhotos(photoEntries, existingItems = [], model = 'gemini-2.5-flash') {
-  const ai = getClient();
+export async function analyzeBaselineDataUrls({
+  photos = [],
+  existingItems = [],
+  model = 'gemini-2.5-flash',
+  apiKey,
+}) {
+  const ai = getClient(apiKey);
 
   if (!ai) {
     return {
@@ -66,19 +61,19 @@ export async function analyzeBaselinePhotos(photoEntries, existingItems = [], mo
         { name: 'Zumo de naranja', category: 'Bebidas', quantity: '1 botella', notes: 'Puerta' },
         { name: 'Mantequilla', category: 'Lácteos', quantity: '1 pastilla', notes: 'Puerta superior' },
       ],
-      notes: 'Modo demostración activo (sin GEMINI_API_KEY). Añade tu clave de Gemini en Ajustes para analizar tus fotos reales.',
+      notes: 'Modo demo activo (sin GEMINI_API_KEY). Añade tu clave en Ajustes o en las variables de entorno de Vercel.',
     };
   }
 
-  const contents = [];
-  contents.push({
-    text: `Eres un asistente experto en organización del hogar y cocina en España.
+  const contents = [
+    {
+      text: `Eres un asistente experto en organización del hogar y cocina en España.
 Analiza las siguientes fotos de REFERENCIA de una nevera "llena" o en su estado habitual.
-Tu objetivo es extraer una lista limpia y útil de los productos básicos que suele haber en esta nevera para usarla como inventario base.
+Extrae una lista limpia y útil de los productos básicos que suele haber en esta nevera para usarla como inventario base.
 
 Reglas:
 1. Responde SOLO con un objeto JSON válido.
-2. Usa nombres naturales y claros en español (ej: "Leche", "Huevos", "Yogures", "Tomates", "Queso rallado", "Zumo de naranja").
+2. Usa nombres naturales y claros en español (ej: "Leche", "Huevos", "Yogures", "Tomates", "Queso rallado").
 3. Clasifica cada producto en una de estas categorías exactas:
    - "Lácteos"
    - "Frutas y Verduras"
@@ -87,31 +82,28 @@ Reglas:
    - "Bebidas"
    - "Salsas y Condimentos"
    - "Otros"
-4. Incluye una cantidad habitual aproximada ("1 cartón", "1 docena", "1 bolsa", "1 bote", etc.) y una nota breve opcional de dónde se suele guardar.
-5. Si ya existen productos en la lista base actual, no los dupliques con nombres casi iguales; solo devuelve productos claramente visibles en las fotos.
+4. Incluye una cantidad habitual aproximada ("1 cartón", "1 docena", "1 bolsa", etc.) y una nota breve opcional de dónde se suele guardar.
+5. No dupliques productos que ya estén en la lista base actual.
 
-Lista base actual (referencia para evitar duplicados):
+Lista base actual:
 ${JSON.stringify(existingItems.map((i) => i.name))}
 
 Formato JSON esperado:
 {
   "items": [
-    {
-      "name": "Leche",
-      "category": "Lácteos",
-      "quantity": "2 cartones",
-      "notes": "Puerta inferior"
-    }
+    { "name": "Leche", "category": "Lácteos", "quantity": "2 cartones", "notes": "Puerta inferior" }
   ],
   "notes": "Breve comentario general sobre las fotos analizadas"
 }`,
-  });
+    },
+  ];
 
-  for (const photo of photoEntries) {
-    if (fs.existsSync(photo.filePath)) {
-      contents.push({ text: `Foto de referencia (${photo.zone || 'General'}${photo.label ? ` - ${photo.label}` : ''}):` });
-      contents.push(fileToInlinePart(photo.filePath));
-    }
+  for (const photo of photos) {
+    if (!photo?.dataUrl) continue;
+    contents.push({
+      text: `Foto de referencia (${photo.zone || 'General'}${photo.label ? ` - ${photo.label}` : ''}):`,
+    });
+    contents.push(dataUrlToInlinePart(photo.dataUrl));
   }
 
   const response = await ai.models.generateContent({
@@ -131,13 +123,14 @@ Formato JSON esperado:
   };
 }
 
-export async function compareFridgeState({
-  baselinePhotos,
-  currentPhotos,
-  baselineItems,
+export async function compareFridgeDataUrls({
+  baselinePhotos = [],
+  currentPhotos = [],
+  baselineItems = [],
   model = 'gemini-2.5-flash',
+  apiKey,
 }) {
-  const ai = getClient();
+  const ai = getClient(apiKey);
   const activeItems = baselineItems.filter((i) => i.active !== false);
 
   if (!ai) {
@@ -166,34 +159,22 @@ export async function compareFridgeState({
     return {
       demo: true,
       summary:
-        'Análisis en modo demostración. Configura tu GEMINI_API_KEY en Ajustes para comparar tus fotos reales con Gemini Vision.',
+        'Análisis en modo demo. Añade tu GEMINI_API_KEY en Ajustes (o en Vercel) para analizar tus fotos reales con Gemini Vision.',
       missing:
         sampleMissing.length > 0
           ? sampleMissing
           : [
-              {
-                name: 'Leche',
-                category: 'Lácteos',
-                quantity: '2 cartones',
-                confidence: 'alta',
-                reason: 'Simulado (Modo demo)',
-              },
-              {
-                name: 'Huevos',
-                category: 'Huevos y Carnes',
-                quantity: '1 docena',
-                confidence: 'alta',
-                reason: 'Simulado (Modo demo)',
-              },
+              { name: 'Leche', category: 'Lácteos', quantity: '2 cartones', confidence: 'alta', reason: 'Modo demo' },
+              { name: 'Huevos', category: 'Huevos y Carnes', quantity: '1 docena', confidence: 'alta', reason: 'Modo demo' },
             ],
       low: sampleLow,
       present: samplePresent,
     };
   }
 
-  const contents = [];
-  contents.push({
-    text: `Eres un asistente experto en visión por ordenador para hacer la lista de la compra comparando el estado de una nevera.
+  const contents = [
+    {
+      text: `Eres un asistente experto en visión por ordenador para hacer la lista de la compra comparando el estado de una nevera.
 
 Vas a recibir:
 1. La LISTA BASE DE BÁSICOS que el usuario suele tener en su nevera.
@@ -215,29 +196,13 @@ Reglas importantes:
 {
   "summary": "Resumen en 1-2 frases de lo que falta en la nevera",
   "missing": [
-    {
-      "name": "Leche",
-      "category": "Lácteos",
-      "quantity": "2 cartones",
-      "confidence": "alta",
-      "reason": "El espacio habitual en la puerta está vacío"
-    }
+    { "name": "Leche", "category": "Lácteos", "quantity": "2 cartones", "confidence": "alta", "reason": "El espacio habitual en la puerta está vacío" }
   ],
   "low": [
-    {
-      "name": "Huevos",
-      "category": "Huevos y Carnes",
-      "quantity": "1 docena",
-      "confidence": "media",
-      "reason": "Solo se ven 2 huevos en la huevera"
-    }
+    { "name": "Huevos", "category": "Huevos y Carnes", "quantity": "1 docena", "confidence": "media", "reason": "Solo se ven 2 huevos en la huevera" }
   ],
   "present": [
-    {
-      "name": "Tomates",
-      "category": "Frutas y Verduras",
-      "reason": "Se ven varios tomates en el cajón"
-    }
+    { "name": "Tomates", "category": "Frutas y Verduras", "reason": "Se ven varios tomates en el cajón" }
   ]
 }
 
@@ -252,25 +217,26 @@ ${JSON.stringify(
   null,
   2
 )}`,
-  });
+    },
+  ];
 
   if (baselinePhotos.length > 0) {
     contents.push({ text: '=== FOTOS DE REFERENCIA (NEVERA LLENA / HABITUAL) ===' });
     for (const photo of baselinePhotos) {
-      if (fs.existsSync(photo.filePath)) {
-        contents.push({ text: `Referencia (${photo.zone || 'General'}${photo.label ? ` - ${photo.label}` : ''}):` });
-        contents.push(fileToInlinePart(photo.filePath));
-      }
+      if (!photo?.dataUrl) continue;
+      contents.push({
+        text: `Referencia (${photo.zone || 'General'}${photo.label ? ` - ${photo.label}` : ''}):`,
+      });
+      contents.push(dataUrlToInlinePart(photo.dataUrl));
     }
   }
 
   contents.push({ text: '=== FOTOS ACTUALES (ESTADO DE LA NEVERA HOY) ===' });
   for (let i = 0; i < currentPhotos.length; i++) {
     const photo = currentPhotos[i];
-    if (fs.existsSync(photo.filePath)) {
-      contents.push({ text: `Foto actual #${i + 1}:` });
-      contents.push(fileToInlinePart(photo.filePath));
-    }
+    if (!photo?.dataUrl) continue;
+    contents.push({ text: `Foto actual #${i + 1}:` });
+    contents.push(dataUrlToInlinePart(photo.dataUrl));
   }
 
   const response = await ai.models.generateContent({

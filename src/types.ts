@@ -28,8 +28,7 @@ export const FRIDGE_ZONES = [
 
 export interface BaselinePhoto {
   id: string;
-  filename: string;
-  url: string;
+  url: string; // base64 JPEG dataUrl stored in IndexedDB
   zone: string;
   label: string;
   createdAt: string;
@@ -69,13 +68,11 @@ export interface AppSettings {
   remindersListName: string;
   model: string;
   includeLowStock: boolean;
+  customApiKey?: string;
 }
 
-export interface AppStatus {
+export interface ServerStatus {
   ok: boolean;
-  hasApiKey: boolean;
-  settings: AppSettings;
-  baselinePhotosCount: number;
-  baselineItemsCount: number;
-  networkUrls: string[];
+  hasServerApiKey: boolean;
+  defaultModel: string;
 }

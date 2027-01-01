@@ -1,11 +1,10 @@
 import React from 'react';
 import { Clock, Trash2, ArrowUpRight, History } from 'lucide-react';
 import type { ScanRecord } from '../types';
-import { deleteHistoryItem } from '../api';
 
 interface HistoryViewProps {
   history: ScanRecord[];
-  onHistoryChange: (history: ScanRecord[]) => void;
+  onHistoryChange: (history: ScanRecord[]) => Promise<void>;
   onOpenScan: (scan: ScanRecord) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -17,13 +16,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onNotify,
 }) => {
   async function handleDelete(id: string) {
-    try {
-      const res = await deleteHistoryItem(id);
-      onHistoryChange(res.history);
-      onNotify('Escaneo eliminado del historial', 'info');
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Error al eliminar', 'error');
-    }
+    const next = history.filter((h) => h.id !== id);
+    await onHistoryChange(next);
+    onNotify('Escaneo eliminado del historial', 'info');
   }
 
   function formatDate(iso: string) {

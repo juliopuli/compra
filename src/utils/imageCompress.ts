@@ -1,14 +1,14 @@
 /**
- * Compresses an image File in the browser using Canvas so iPhone 12MP photos
- * upload quickly and consume minimal bandwidth for Gemini Vision.
+ * Compresses an image File in the browser using Canvas and returns a compact
+ * JPEG data URL (~80-150KB) ideal for IndexedDB persistence and Vercel's 4.5MB
+ * serverless payload limit.
  */
-export async function compressImageFile(
+export async function compressImageToDataUrl(
   file: File,
-  maxDimension = 1600,
-  quality = 0.82
-): Promise<File> {
-  // If browser cannot decode (e.g. unsupported format), return original
-  return new Promise((resolve) => {
+  maxDimension = 1024,
+  quality = 0.74
+): Promise<string> {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
 
@@ -31,28 +31,20 @@ export async function compressImageFile(
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve(file);
+        reject(new Error('No se pudo procesar la imagen'));
         return;
       }
 
       ctx.drawImage(img, 0, 0, width, height);
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            resolve(file);
-            return;
-          }
-          const baseName = file.name.replace(/\.[^.]+$/, '') || 'nevera';
-          resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
-        },
-        'image/jpeg',
-        quality
-      );
+      resolve(canvas.toDataURL('image/jpeg', quality));
     };
 
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      resolve(file);
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+      reader.readAsDataURL(file);
     };
 
     img.src = url;

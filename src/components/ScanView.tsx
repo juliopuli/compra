@@ -15,8 +15,9 @@ import {
   ListChecks,
   ExternalLink,
 } from 'lucide-react';
-import type { AppSettings, ScanRecord } from '../types';
-import { scanCurrentFridge } from '../api';
+import type { AppSettings, BaselineItem, BaselinePhoto, ScanRecord } from '../types';
+import { callScanFridgeApi } from '../api';
+import { compressImageToDataUrl } from '../utils/imageCompress';
 import {
   copyTextToClipboard,
   formatShoppingText,
@@ -35,6 +36,8 @@ interface SelectableShoppingItem {
 
 interface ScanViewProps {
   hasBaseline: boolean;
+  baselinePhotos: BaselinePhoto[];
+  baselineItems: BaselineItem[];
   settings: AppSettings;
   activeScan: ScanRecord | null;
   onScanComplete: (scan: ScanRecord) => void;
@@ -45,6 +48,8 @@ interface ScanViewProps {
 
 export const ScanView: React.FC<ScanViewProps> = ({
   hasBaseline,
+  baselinePhotos,
+  baselineItems,
   settings,
   activeScan,
   onScanComplete,
@@ -61,7 +66,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
   const [manualInput, setManualInput] = useState('');
   const [showPresent, setShowPresent] = useState(false);
 
-  // Sync activeScan into selectable checklist
   useEffect(() => {
     if (!activeScan) {
       setShoppingItems([]);
@@ -99,7 +103,7 @@ export const ScanView: React.FC<ScanViewProps> = ({
       file,
       preview: URL.createObjectURL(file),
     }));
-    setPendingFiles((prev) => [...prev, ...added].slice(0, 6));
+    setPendingFiles((prev) => [...prev, ...added].slice(0, 4));
   }
 
   function removePending(idx: number) {
@@ -114,10 +118,32 @@ export const ScanView: React.FC<ScanViewProps> = ({
     if (pendingFiles.length === 0) return;
     setScanning(true);
     try {
-      const res = await scanCurrentFridge(pendingFiles.map((p) => p.file));
+      const currentPhotoDataUrls = await Promise.all(
+        pendingFiles.map((p) => compressImageToDataUrl(p.file))
+      );
+
+      const res = await callScanFridgeApi({
+        baselinePhotos,
+        currentPhotoDataUrls,
+        baselineItems,
+        settings,
+      });
+
       pendingFiles.forEach((p) => URL.revokeObjectURL(p.preview));
       setPendingFiles([]);
-      onScanComplete(res.scan);
+
+      const scanRecord: ScanRecord = {
+        id: `scan-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        demo: res.demo,
+        photoUrls: currentPhotoDataUrls.slice(0, 2),
+        summary: res.summary,
+        missing: res.missing,
+        low: res.low,
+        present: res.present,
+      };
+
+      onScanComplete(scanRecord);
       onNotify('¡Análisis listo! Revisa tu lista y envíala a Recordatorios.', 'success');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Error al analizar la nevera', 'error');
@@ -180,7 +206,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
         });
         return;
       } catch {
-        // user cancelled share
         return;
       }
     }
@@ -189,7 +214,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
 
   return (
     <div className="space-y-5 pb-28">
-      {/* Onboarding banner if no baseline */}
       {!hasBaseline && (
         <div className="rounded-3xl bg-amber-50 p-4 ring-1 ring-amber-200">
           <div className="flex items-start gap-3">
@@ -215,13 +239,11 @@ export const ScanView: React.FC<ScanViewProps> = ({
 
       {/* Capture card */}
       <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/80">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">¿Qué falta hoy?</h2>
-            <p className="mt-0.5 text-sm text-slate-500">
-              Haz 1 o varias fotos de cómo está tu nevera ahora.
-            </p>
-          </div>
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">¿Qué falta hoy?</h2>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Haz 1 o varias fotos de cómo está tu nevera ahora.
+          </p>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2.5">
@@ -262,7 +284,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
           onChange={handleSelectFiles}
         />
 
-        {/* Selected photos preview */}
         {pendingFiles.length > 0 && (
           <div className="mt-4 space-y-3">
             <div className="flex gap-2.5 overflow-x-auto pb-1">
@@ -301,7 +322,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
       {/* Active Scan Results */}
       {activeScan && (
         <section className="space-y-4">
-          {/* Summary */}
           <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/80">
             {activeScan.demo && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
@@ -326,7 +346,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
               </span>
             </div>
 
-            {/* Interactive Checklist */}
             <div className="mt-4 divide-y divide-slate-100 rounded-2xl border border-slate-100">
               {shoppingItems.length === 0 ? (
                 <div className="p-5 text-center text-sm text-slate-500">
@@ -388,7 +407,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
               )}
             </div>
 
-            {/* Add extra manual item */}
             <form onSubmit={handleAddManual} className="mt-3 flex gap-2">
               <input
                 type="text"
@@ -405,7 +423,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
               </button>
             </form>
 
-            {/* Export Actions */}
             <div className="mt-5 space-y-2.5">
               <button
                 type="button"
@@ -448,7 +465,6 @@ export const ScanView: React.FC<ScanViewProps> = ({
             </div>
           </div>
 
-          {/* Present items collapsible */}
           {activeScan.present.length > 0 && (
             <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
               <button

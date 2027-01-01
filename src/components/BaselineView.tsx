@@ -11,25 +11,55 @@ import {
   RefreshCw,
   Refrigerator,
 } from 'lucide-react';
-import type { BaselineItem, BaselinePhoto } from '../types';
+import type { AppSettings, BaselineItem, BaselinePhoto } from '../types';
 import { CATEGORIES, FRIDGE_ZONES } from '../types';
-import {
-  deleteBaselinePhoto,
-  reanalyzeBaseline,
-  saveBaselineItems,
-  uploadBaselinePhotos,
-} from '../api';
+import { callAnalyzeBaselineApi } from '../api';
+import { compressImageToDataUrl } from '../utils/imageCompress';
 
 interface BaselineViewProps {
   photos: BaselinePhoto[];
   items: BaselineItem[];
-  onDataChange: (photos: BaselinePhoto[], items: BaselineItem[]) => void;
+  settings: AppSettings;
+  onPhotosChange: (photos: BaselinePhoto[]) => Promise<void>;
+  onItemsChange: (items: BaselineItem[]) => Promise<void>;
+  onDataChange: (photos: BaselinePhoto[], items: BaselineItem[]) => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+function mergeDetectedItems(
+  existing: BaselineItem[],
+  detected: { name: string; category?: string; quantity?: string; notes?: string }[],
+  demo: boolean
+): { merged: BaselineItem[]; addedCount: number } {
+  const existingLower = new Set(existing.map((i) => i.name.trim().toLowerCase()));
+  const next = [...existing];
+  let addedCount = 0;
+
+  for (const item of detected) {
+    const cleanName = String(item.name || '').trim();
+    if (!cleanName || existingLower.has(cleanName.toLowerCase())) continue;
+    existingLower.add(cleanName.toLowerCase());
+    next.push({
+      id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: cleanName,
+      category: item.category || 'Otros',
+      quantity: item.quantity || '1 ud',
+      notes: item.notes || '',
+      active: true,
+      source: demo ? 'demo' : 'ai',
+    });
+    addedCount++;
+  }
+
+  return { merged: next, addedCount };
 }
 
 export const BaselineView: React.FC<BaselineViewProps> = ({
   photos,
   items,
+  settings,
+  onPhotosChange,
+  onItemsChange,
   onDataChange,
   onNotify,
 }) => {
@@ -58,13 +88,32 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
 
     setUploading(true);
     try {
-      const res = await uploadBaselinePhotos(files, {
+      const compressedDataUrls = await Promise.all(
+        files.slice(0, 6).map((f) => compressImageToDataUrl(f))
+      );
+
+      const newPhotos: BaselinePhoto[] = compressedDataUrls.map((dataUrl, idx) => ({
+        id: `photo-${Date.now()}-${idx}`,
+        url: dataUrl,
         zone: selectedZone,
-        autoAnalyze: true,
+        label: '',
+        createdAt: new Date().toISOString(),
+      }));
+
+      const nextPhotos = [...photos, ...newPhotos];
+      await onPhotosChange(nextPhotos);
+
+      const analysis = await callAnalyzeBaselineApi({
+        photos: newPhotos,
+        existingItems: items,
+        settings,
       });
-      onDataChange(res.photos, res.items);
-      if (res.analysis?.demo) {
-        onNotify('Fotos guardadas. Lista rellenada en modo demo (añade tu API key en Ajustes).', 'info');
+
+      const { merged } = mergeDetectedItems(items, analysis.items, analysis.demo);
+      await onDataChange(nextPhotos, merged);
+
+      if (analysis.demo) {
+        onNotify('Fotos guardadas en tu dispositivo. Lista rellenada en modo demo.', 'info');
       } else {
         onNotify(
           `Foto${files.length > 1 ? 's' : ''} guardada${files.length > 1 ? 's' : ''} y básicos actualizados con IA.`,
@@ -72,31 +121,32 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
         );
       }
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Error al subir las fotos', 'error');
+      onNotify(err instanceof Error ? err.message : 'Error al procesar las fotos', 'error');
     } finally {
       setUploading(false);
     }
   }
 
   async function handleDeletePhoto(id: string) {
-    try {
-      const res = await deleteBaselinePhoto(id);
-      onDataChange(res.photos, items);
-      onNotify('Foto de referencia eliminada', 'info');
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'No se pudo eliminar la foto', 'error');
-    }
+    const next = photos.filter((p) => p.id !== id);
+    await onPhotosChange(next);
+    onNotify('Foto de referencia eliminada', 'info');
   }
 
   async function handleReanalyze() {
     if (photos.length === 0) return;
     setReanalyzing(true);
     try {
-      const res = await reanalyzeBaseline(false);
-      onDataChange(photos, res.items);
+      const analysis = await callAnalyzeBaselineApi({
+        photos: photos.slice(0, 4),
+        existingItems: items,
+        settings,
+      });
+      const { merged, addedCount } = mergeDetectedItems(items, analysis.items, analysis.demo);
+      await onItemsChange(merged);
       onNotify(
-        res.addedCount > 0
-          ? `Se añadieron ${res.addedCount} básicos nuevos desde tus fotos.`
+        addedCount > 0
+          ? `Se añadieron ${addedCount} básicos nuevos desde tus fotos.`
           : 'Tus fotos ya estaban al día, no se detectaron básicos nuevos.',
         'success'
       );
@@ -107,16 +157,6 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
     }
   }
 
-  async function persistItems(nextItems: BaselineItem[]) {
-    onDataChange(photos, nextItems);
-    try {
-      const res = await saveBaselineItems(nextItems);
-      onDataChange(photos, res.items);
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Error al guardar cambios', 'error');
-    }
-  }
-
   async function handleAddManualItem(e: React.FormEvent) {
     e.preventDefault();
     const clean = newName.trim();
@@ -124,7 +164,7 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
 
     const next: BaselineItem[] = [
       {
-        id: `local-${Date.now()}`,
+        id: `manual-${Date.now()}`,
         name: clean,
         category: newCategory,
         quantity: newQty.trim() || '1 ud',
@@ -138,7 +178,7 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
     setNewQty('1 ud');
     setNewNotes('');
     setAddingItem(false);
-    await persistItems(next);
+    await onItemsChange(next);
     onNotify(`"${clean}" añadido a tu lista base`, 'success');
   }
 
@@ -161,20 +201,19 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
         : item
     );
     setEditingId(null);
-    await persistItems(next);
+    await onItemsChange(next);
   }
 
   async function toggleActive(id: string) {
     const next = items.map((i) => (i.id === id ? { ...i, active: !i.active } : i));
-    await persistItems(next);
+    await onItemsChange(next);
   }
 
   async function removeItem(id: string) {
     const next = items.filter((i) => i.id !== id);
-    await persistItems(next);
+    await onItemsChange(next);
   }
 
-  // Group items by category
   const grouped = CATEGORIES.map((cat) => ({
     category: cat,
     items: items.filter((i) => (i.category || 'Otros') === cat),
@@ -195,7 +234,7 @@ export const BaselineView: React.FC<BaselineViewProps> = ({
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Fotos de referencia</h2>
             <p className="mt-0.5 text-sm text-slate-500">
-              Sube 1 o varias fotos de tu nevera llena (interior, puerta, cajones).
+              Sube 1 o varias fotos de tu nevera llena. Se guardan de forma privada en tu dispositivo.
             </p>
           </div>
           {photos.length > 0 && (

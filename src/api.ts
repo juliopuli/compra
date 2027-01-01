@@ -1,5 +1,10 @@
-import type { AppSettings, AppStatus, BaselineItem, BaselinePhoto, ScanRecord } from './types';
-import { compressImageFile } from './utils/imageCompress';
+import type {
+  AppSettings,
+  BaselineItem,
+  BaselinePhoto,
+  ScanItem,
+  ServerStatus,
+} from './types';
 
 async function handleJson<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
@@ -9,109 +14,68 @@ async function handleJson<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function fetchStatus(): Promise<AppStatus> {
-  const res = await fetch('/api/status');
-  return handleJson<AppStatus>(res);
-}
-
-export async function fetchBaseline(): Promise<{ photos: BaselinePhoto[]; items: BaselineItem[] }> {
-  const res = await fetch('/api/baseline');
-  return handleJson(res);
-}
-
-export async function uploadBaselinePhotos(
-  files: File[],
-  options: { zone: string; label?: string; autoAnalyze?: boolean }
-): Promise<{
-  photos: BaselinePhoto[];
-  items: BaselineItem[];
-  analysis: { demo: boolean; notes: string; items: unknown[] } | null;
-}> {
-  const form = new FormData();
-  for (const file of files) {
-    const compressed = await compressImageFile(file);
-    form.append('photos', compressed);
+export async function fetchServerStatus(): Promise<ServerStatus> {
+  try {
+    const res = await fetch('/api/status');
+    return await handleJson<ServerStatus>(res);
+  } catch {
+    return { ok: false, hasServerApiKey: false, defaultModel: 'gemini-2.5-flash' };
   }
-  form.append('zone', options.zone);
-  if (options.label) form.append('label', options.label);
-  form.append('autoAnalyze', String(options.autoAnalyze ?? true));
-
-  const res = await fetch('/api/baseline/photos', {
-    method: 'POST',
-    body: form,
-  });
-  return handleJson(res);
 }
 
-export async function deleteBaselinePhoto(id: string): Promise<{ photos: BaselinePhoto[] }> {
-  const res = await fetch(`/api/baseline/photos/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-  return handleJson(res);
-}
-
-export async function saveBaselineItems(items: BaselineItem[]): Promise<{ items: BaselineItem[] }> {
-  const res = await fetch('/api/baseline/items', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items }),
-  });
-  return handleJson(res);
-}
-
-export async function reanalyzeBaseline(replace = false): Promise<{
-  items: BaselineItem[];
-  addedCount: number;
+export async function callAnalyzeBaselineApi(params: {
+  photos: BaselinePhoto[];
+  existingItems: BaselineItem[];
+  settings: AppSettings;
+}): Promise<{
   demo: boolean;
+  items: { name: string; category?: string; quantity?: string; notes?: string }[];
   notes: string;
 }> {
-  const res = await fetch('/api/baseline/analyze', {
+  const res = await fetch('/api/analyze-baseline', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ replace }),
+    body: JSON.stringify({
+      photos: params.photos.map((p) => ({
+        dataUrl: p.url,
+        zone: p.zone,
+        label: p.label,
+      })),
+      existingItems: params.existingItems,
+      model: params.settings.model,
+      apiKey: params.settings.customApiKey?.trim() || undefined,
+    }),
   });
   return handleJson(res);
 }
 
-export async function scanCurrentFridge(files: File[]): Promise<{ scan: ScanRecord }> {
-  const form = new FormData();
-  for (const file of files) {
-    const compressed = await compressImageFile(file);
-    form.append('photos', compressed);
-  }
+export async function callScanFridgeApi(params: {
+  baselinePhotos: BaselinePhoto[];
+  currentPhotoDataUrls: string[];
+  baselineItems: BaselineItem[];
+  settings: AppSettings;
+}): Promise<{
+  demo: boolean;
+  summary: string;
+  missing: ScanItem[];
+  low: ScanItem[];
+  present: ScanItem[];
+}> {
   const res = await fetch('/api/scan', {
     method: 'POST',
-    body: form,
-  });
-  return handleJson(res);
-}
-
-export async function fetchHistory(): Promise<{ history: ScanRecord[] }> {
-  const res = await fetch('/api/history');
-  return handleJson(res);
-}
-
-export async function deleteHistoryItem(id: string): Promise<{ history: ScanRecord[] }> {
-  const res = await fetch(`/api/history/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-  return handleJson(res);
-}
-
-export async function updateSettings(settings: Partial<AppSettings>): Promise<{ settings: AppSettings }> {
-  const res = await fetch('/api/settings', {
-    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(settings),
-  });
-  return handleJson(res);
-}
-
-export async function saveApiKey(apiKey: string): Promise<{ ok: boolean; hasApiKey: boolean }> {
-  const res = await fetch('/api/apikey', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ apiKey }),
+    body: JSON.stringify({
+      // Limit to max 4 reference photos per request to stay well within Vercel's 4.5MB limit
+      baselinePhotos: params.baselinePhotos.slice(0, 4).map((p) => ({
+        dataUrl: p.url,
+        zone: p.zone,
+        label: p.label,
+      })),
+      currentPhotos: params.currentPhotoDataUrls.map((dataUrl) => ({ dataUrl })),
+      baselineItems: params.baselineItems,
+      model: params.settings.model,
+      apiKey: params.settings.customApiKey?.trim() || undefined,
+    }),
   });
   return handleJson(res);
 }

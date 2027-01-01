@@ -1,7 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Camera, Refrigerator, History, Settings } from 'lucide-react';
-import type { AppStatus, BaselineItem, BaselinePhoto, ScanRecord } from './types';
-import { fetchBaseline, fetchHistory, fetchStatus } from './api';
+import type {
+  AppSettings,
+  BaselineItem,
+  BaselinePhoto,
+  ScanRecord,
+  ServerStatus,
+} from './types';
+import { fetchServerStatus } from './api';
+import {
+  DEFAULT_SETTINGS,
+  loadAllLocalData,
+  saveLocalHistory,
+  saveLocalItems,
+  saveLocalPhotos,
+  saveLocalSettings,
+} from './utils/localDb';
 import { ScanView } from './components/ScanView';
 import { BaselineView } from './components/BaselineView';
 import { HistoryView } from './components/HistoryView';
@@ -11,7 +25,12 @@ type Tab = 'scan' | 'baseline' | 'history' | 'settings';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('scan');
-  const [status, setStatus] = useState<AppStatus | null>(null);
+  const [serverStatus, setServerStatus] = useState<ServerStatus>({
+    ok: true,
+    hasServerApiKey: false,
+    defaultModel: 'gemini-2.5-flash',
+  });
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [photos, setPhotos] = useState<BaselinePhoto[]>([]);
   const [items, setItems] = useState<BaselineItem[]>([]);
   const [history, setHistory] = useState<ScanRecord[]>([]);
@@ -31,38 +50,64 @@ export function App() {
     return () => clearTimeout(id);
   }, [toast]);
 
-  const refreshStatus = useCallback(async () => {
-    const s = await fetchStatus();
-    setStatus(s);
-  }, []);
-
   useEffect(() => {
-    async function loadAll() {
+    async function init() {
       try {
-        const [s, b, h] = await Promise.all([fetchStatus(), fetchBaseline(), fetchHistory()]);
-        setStatus(s);
-        setPhotos(b.photos);
-        setItems(b.items);
-        setHistory(h.history);
-        if (h.history.length > 0) {
-          setActiveScan(h.history[0]);
+        const [srv, local] = await Promise.all([fetchServerStatus(), loadAllLocalData()]);
+        setServerStatus(srv);
+        setSettings(local.settings);
+        setPhotos(local.photos);
+        setItems(local.items);
+        setHistory(local.history);
+        if (local.history.length > 0) {
+          setActiveScan(local.history[0]);
         }
-        // If user has no baseline yet, start on Mi Nevera so setup is obvious
-        if (b.photos.length === 0 && b.items.length === 0) {
+        if (local.photos.length === 0 && local.items.length === 0) {
           setTab('baseline');
         }
       } catch (err) {
         notify(
-          err instanceof Error ? err.message : 'No se pudo conectar con el servidor',
+          err instanceof Error ? err.message : 'Error al cargar los datos locales',
           'error'
         );
       } finally {
         setLoading(false);
       }
     }
-    loadAll();
+    init();
   }, [notify]);
 
+  const handlePhotosChange = useCallback(async (nextPhotos: BaselinePhoto[]) => {
+    setPhotos(nextPhotos);
+    await saveLocalPhotos(nextPhotos);
+  }, []);
+
+  const handleItemsChange = useCallback(async (nextItems: BaselineItem[]) => {
+    setItems(nextItems);
+    await saveLocalItems(nextItems);
+  }, []);
+
+  const handleBaselineChange = useCallback(
+    async (nextPhotos: BaselinePhoto[], nextItems: BaselineItem[]) => {
+      setPhotos(nextPhotos);
+      setItems(nextItems);
+      await Promise.all([saveLocalPhotos(nextPhotos), saveLocalItems(nextItems)]);
+    },
+    []
+  );
+
+  const handleHistoryChange = useCallback(async (nextHistory: ScanRecord[]) => {
+    const trimmed = nextHistory.slice(0, 15);
+    setHistory(trimmed);
+    await saveLocalHistory(trimmed);
+  }, []);
+
+  const handleSettingsChange = useCallback(async (nextSettings: AppSettings) => {
+    setSettings(nextSettings);
+    await saveLocalSettings(nextSettings);
+  }, []);
+
+  const hasApiKey = serverStatus.hasServerApiKey || Boolean(settings.customApiKey?.trim());
   const hasBaseline = photos.length > 0 || items.some((i) => i.active !== false);
 
   const navItems: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -92,7 +137,7 @@ export function App() {
             </div>
           </div>
 
-          {status && !status.hasApiKey && (
+          {!hasApiKey && (
             <button
               type="button"
               onClick={() => setTab('settings')}
@@ -130,14 +175,16 @@ export function App() {
           </div>
         ) : (
           <>
-            {tab === 'scan' && status && (
+            {tab === 'scan' && (
               <ScanView
                 hasBaseline={hasBaseline}
-                settings={status.settings}
+                baselinePhotos={photos}
+                baselineItems={items}
+                settings={settings}
                 activeScan={activeScan}
                 onScanComplete={(scan) => {
                   setActiveScan(scan);
-                  setHistory((prev) => [scan, ...prev]);
+                  handleHistoryChange([scan, ...history]);
                 }}
                 onGoToBaseline={() => setTab('baseline')}
                 onGoToSettings={() => setTab('settings')}
@@ -149,10 +196,10 @@ export function App() {
               <BaselineView
                 photos={photos}
                 items={items}
-                onDataChange={(nextPhotos, nextItems) => {
-                  setPhotos(nextPhotos);
-                  setItems(nextItems);
-                }}
+                settings={settings}
+                onPhotosChange={handlePhotosChange}
+                onItemsChange={handleItemsChange}
+                onDataChange={handleBaselineChange}
                 onNotify={notify}
               />
             )}
@@ -160,7 +207,7 @@ export function App() {
             {tab === 'history' && (
               <HistoryView
                 history={history}
-                onHistoryChange={setHistory}
+                onHistoryChange={handleHistoryChange}
                 onOpenScan={(scan) => {
                   setActiveScan(scan);
                   setTab('scan');
@@ -169,10 +216,11 @@ export function App() {
               />
             )}
 
-            {tab === 'settings' && status && (
+            {tab === 'settings' && (
               <SettingsView
-                status={status}
-                onStatusRefresh={refreshStatus}
+                serverStatus={serverStatus}
+                settings={settings}
+                onSettingsChange={handleSettingsChange}
                 onNotify={notify}
               />
             )}
