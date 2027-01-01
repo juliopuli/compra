@@ -40,7 +40,7 @@ function extractJson(text) {
   }
 }
 
-export const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+export const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 function normalizeModel(model) {
   const m = String(model || '').trim();
@@ -48,6 +48,18 @@ function normalizeModel(model) {
     return DEFAULT_MODEL;
   }
   return m;
+}
+
+function buildConfig(model) {
+  const config = {
+    responseMimeType: 'application/json',
+    temperature: 0.2,
+  };
+  // Disable extended thinking budget so vision analysis finishes in ~2-4s without timing out on Vercel
+  if (model.includes('3.5') || model.includes('flash')) {
+    config.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return config;
 }
 
 export async function analyzeBaselineDataUrls({
@@ -120,10 +132,7 @@ Formato JSON esperado:
   const response = await ai.models.generateContent({
     model: resolvedModel,
     contents,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
+    config: buildConfig(resolvedModel),
   });
 
   const parsed = extractJson(response.text);
@@ -254,10 +263,7 @@ ${JSON.stringify(
   const response = await ai.models.generateContent({
     model: resolvedModel,
     contents,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
+    config: buildConfig(resolvedModel),
   });
 
   const parsed = extractJson(response.text);

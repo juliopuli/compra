@@ -7,6 +7,6 @@ export default function handler(req, res) {
   return res.status(200).json({
     ok: true,
     hasServerApiKey: hasServerApiKey(),
-    defaultModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+    defaultModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
   });
 }

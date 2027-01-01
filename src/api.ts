@@ -19,7 +19,7 @@ export async function fetchServerStatus(): Promise<ServerStatus> {
     const res = await fetch('/api/status');
     return await handleJson<ServerStatus>(res);
   } catch {
-    return { ok: false, hasServerApiKey: false, defaultModel: 'gemini-3.5-flash' };
+    return { ok: false, hasServerApiKey: false, defaultModel: 'gemini-3.5-flash-lite' };
   }
 }
 

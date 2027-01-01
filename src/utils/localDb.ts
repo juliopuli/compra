@@ -7,7 +7,7 @@ const STORE_NAME = 'kv';
 export const DEFAULT_SETTINGS: AppSettings = {
   shortcutName: 'Añadir a Lista Compra',
   remindersListName: 'Compra',
-  model: 'gemini-3.5-flash',
+  model: 'gemini-3.5-flash-lite',
   includeLowStock: true,
   customApiKey: '',
 };

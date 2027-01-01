@@ -182,8 +182,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setModel(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
               >
-                <option value="gemini-3.5-flash">gemini-3.5-flash (Recomendado)</option>
-                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Más rápido)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recomendado — rápido)</option>
+                <option value="gemini-3.5-flash">gemini-3.5-flash (Más detallado)</option>
                 <option value="gemini-flash-latest">gemini-flash-latest (Último Flash)</option>
               </select>
             </div>
